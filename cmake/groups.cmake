@@ -195,7 +195,7 @@ set(MOD_LIST_HTTP_ASYNC http_async_client)
 set(MOD_LIST_MEMCACHED memcached)
 
 # * modules depending on openssl library
-set(MOD_LIST_TLSDEPS crypto tls)
+set(MOD_LIST_TLSDEPS crypto tls vcon)
 
 # * modules depending on static openssl library
 set(MOD_LIST_TLSA tlsa)

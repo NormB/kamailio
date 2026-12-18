@@ -1,0 +1,478 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE chapter PUBLIC "-//OASIS//DTD DocBook XML V4.4//EN"
+"http://www.oasis-open.org/docbook/xml/4.4/docbookx.dtd" [
+
+<!-- Include general documentation entities -->
+<!ENTITY % docentities SYSTEM "../../../../doc/docbook/entities.xml">
+%docentities;
+
+]>
+<chapter>
+	<title>Admin Guide</title>
+	<section id="vcon.overview">
+		<title>Overview</title>
+		<para>
+		This module writes a vCon, the IETF conversation record of
+		draft-ietf-vcon-vcon-core-05 (syntax version 0.5.0), for each call
+		the script selects with <function>vcon_start()</function>. The vCon
+		names the parties, holds the session and the SIP identifiers of the
+		call, and references the call's recording by HTTPS URL and SHA-512
+		content hash, or carries it inline. Version 0.4 (core-04) is not
+		written.
+		</para>
+		<para>
+		&kamailio; does not carry the media, so the module tells rtpengine to
+		record the call: <varname>$vcon(rtpengine)</varname> is a set of
+		rtpengine flags that turns recording on and names the recording
+		after the vCon UUID. When the call ends, rtpengine-recording reports
+		each finished file to the module through its
+		<emphasis>notify-uri</emphasis>, answered by
+		<function>vcon_notify()</function>. Any other recorder can report a
+		file with the <emphasis>vcon.media</emphasis> RPC command.
+		</para>
+		<para>
+		A separate process, <emphasis>vcon writer</emphasis>, does all file
+		work. It opens each reported file without following symbolic links,
+		checks that it is complete (a WAV's RIFF and data sizes must match
+		the file; an MP3 must keep its size for a second), hashes it, and
+		streams the vCon to <varname>spool_dir</varname> through a
+		temporary file, <emphasis>fsync</emphasis> and
+		<emphasis>rename</emphasis>, so a reader never sees a partial
+		file. It then runs <emphasis>event_route[vcon:ready]</emphasis>.
+		</para>
+		<para>
+		A vCon is never written with part of a recording presented as the
+		whole. When the media expected for an answered call does not arrive
+		within <varname>media_wait</varname>, or a reported file is not
+		usable, the vCon keeps a recording dialog without content and a
+		<emphasis>media_status</emphasis> attachment that says why.
+		</para>
+		<para>
+		A call that waits for its media is journaled under
+		<varname>spool_dir</varname>/.pending, so a restart between the end
+		of the call and the recorder's report loses nothing. A vCon that
+		cannot be written (a full or failing spool) is kept, journaled and
+		tried again, 1 to 60 seconds apart, until it is written. A call is
+		never left behind: when its dialog goes away without ending (a
+		stateless reply, a dropped INVITE), the vCon is written then.
+		</para>
+		<para>
+		The vCon builder and the call table are shared, file for file, with
+		the OpenSIPS vcon module; the manifests in core/ and shared/ are
+		checked at build time.
+		</para>
+	</section>
+	<section id="vcon.deps">
+		<title>Dependencies</title>
+		<section>
+			<title>&kamailio; Modules</title>
+			<para>
+			The following modules must be loaded before this module:
+			</para>
+			<itemizedlist>
+			<listitem>
+			<para>
+				<emphasis>dialog</emphasis>.
+			</para>
+			</listitem>
+			<listitem>
+			<para>
+				<emphasis>xhttp</emphasis>, when
+				<varname>notify_token</varname> is set.
+			</para>
+			</listitem>
+			</itemizedlist>
+		</section>
+		<section>
+			<title>External Libraries or Applications</title>
+			<para>
+			The following libraries or applications must be installed before
+			running &kamailio; with this module loaded:
+			</para>
+			<itemizedlist>
+			<listitem>
+			<para>
+				<emphasis>libcrypto</emphasis> (OpenSSL), for SHA-512.
+			</para>
+			</listitem>
+			<listitem>
+			<para>
+				<emphasis>rtpengine</emphasis> with
+				<emphasis>rtpengine-recording</emphasis>, run with
+				<emphasis>recording-method=proc</emphasis>,
+				<emphasis>output-storage=file</emphasis>, WAV or MP3 output,
+				and a <emphasis>notify-uri</emphasis> pointing at this
+				module. The module chooses the file names; do not use
+				<emphasis>notify-purge</emphasis>, which deletes the file
+				before the module reads it.
+			</para>
+			</listitem>
+			</itemizedlist>
+		</section>
+	</section>
+	<section id="vcon.params">
+		<title>Parameters</title>
+		<section id="vcon.p.spool_dir">
+		<title><varname>spool_dir</varname> (string)</title>
+		<para>
+		The directory the finished vCons are written to, as
+		<emphasis>&lt;uuid&gt;.vcon</emphasis>. The module creates it and
+		its .tmp and .pending subdirectories. Required, and shorter than 512
+		bytes.
+		</para>
+		<example>
+		<title>Set <varname>spool_dir</varname></title>
+		<programlisting format="linespecific">
+...
+modparam("vcon", "spool_dir", "/var/spool/kamailio/vcon")
+...
+</programlisting>
+		</example>
+		</section>
+		<section id="vcon.p.media_dir">
+		<title><varname>media_dir</varname> (string)</title>
+		<para>
+		The directory rtpengine-recording writes its files to (its
+		<emphasis>output-dir</emphasis>). The module only reads it. Needed
+		unless every call is started with <emphasis>no-media</emphasis>.
+		</para>
+		<para>
+		<emphasis>Default value is empty.</emphasis>
+		</para>
+		</section>
+		<section id="vcon.p.media_url_base">
+		<title><varname>media_url_base</varname> (string)</title>
+		<para>
+		The prefix of the recording URLs written in the vCon; the file name
+		is appended. It must start with https:// (core-05 section 2.4.1)
+		and be shorter than 384 bytes. When empty, recordings are carried
+		inline.
+		</para>
+		<para>
+		<emphasis>Default value is empty.</emphasis>
+		</para>
+		<example>
+		<title>Set <varname>media_url_base</varname></title>
+		<programlisting format="linespecific">
+...
+modparam("vcon", "media_url_base", "https://media.example.com/rec/")
+...
+</programlisting>
+		</example>
+		</section>
+		<section id="vcon.p.inline_max_bytes">
+		<title><varname>inline_max_bytes</varname> (int)</title>
+		<para>
+		The largest file carried inline; a larger one makes the media
+		missing.
+		</para>
+		<para>
+		<emphasis>Default value is 5000000.</emphasis>
+		</para>
+		</section>
+		<section id="vcon.p.media_wait">
+		<title><varname>media_wait</varname> (int)</title>
+		<para>
+		Seconds after an answered call ends to wait for its media. It must
+		exceed rtpengine's <emphasis>delete-delay</emphasis>, since the
+		recording ends only when rtpengine deletes the call.
+		</para>
+		<para>
+		<emphasis>Default value is 120.</emphasis>
+		</para>
+		</section>
+		<section id="vcon.p.single_settle">
+		<title><varname>single_settle</varname> (int)</title>
+		<para>
+		With per-stream output rtpengine does not say how many files a call
+		has; the call is complete after this many seconds without a new
+		report.
+		</para>
+		<para>
+		<emphasis>Default value is 5.</emphasis>
+		</para>
+		</section>
+		<section id="vcon.p.complete_retries">
+		<title><varname>complete_retries</varname> (int)</title>
+		<para>
+		How many times, one second apart, a reported file that is not yet
+		complete is checked again before the media counts as missing.
+		</para>
+		<para>
+		<emphasis>Default value is 5.</emphasis>
+		</para>
+		</section>
+		<section id="vcon.p.rtpengine_output">
+		<title><varname>rtpengine_output</varname> (string)</title>
+		<para>
+		<emphasis>mixed</emphasis> (one file per call, rtpengine-recording's
+		<emphasis>output-mixed</emphasis>) or <emphasis>single</emphasis>
+		(one file per stream). A call can override it with a
+		<function>vcon_start()</function> flag.
+		</para>
+		<para>
+		<emphasis>Default value is "mixed".</emphasis>
+		</para>
+		</section>
+		<section id="vcon.p.max_calls">
+		<title><varname>max_calls</varname> (int)</title>
+		<para>
+		How many calls are tracked at once, in shared memory.
+		</para>
+		<para>
+		<emphasis>Default value is 10000.</emphasis>
+		</para>
+		</section>
+		<section id="vcon.p.uuid_domain">
+		<title><varname>uuid_domain</varname> (string)</title>
+		<para>
+		The host name hashed into every vCon UUID (core-05 section 4.1.2).
+		Give each instance its own, so two instances never issue the same
+		UUID.
+		</para>
+		<para>
+		<emphasis>Default value is the host name.</emphasis>
+		</para>
+		</section>
+		<section id="vcon.p.server_id">
+		<title><varname>server_id</varname> (string)</title>
+		<para>
+		The name of the recording party (an organization) in every vCon.
+		</para>
+		<para>
+		<emphasis>Default value is the uuid_domain.</emphasis>
+		</para>
+		</section>
+		<section id="vcon.p.notify_token">
+		<title><varname>notify_token</varname> (string)</title>
+		<para>
+		The shared secret the recorder must send as the
+		<emphasis>token</emphasis> query argument of its notify-uri. Setting
+		it enables <function>vcon_notify()</function> and requires the
+		xhttp module. A report with a missing or wrong token is answered
+		403.
+		</para>
+		<para>
+		<emphasis>Default value is empty.</emphasis>
+		</para>
+		<example>
+		<title>Set <varname>notify_token</varname></title>
+		<programlisting format="linespecific">
+...
+modparam("vcon", "notify_token", "a-long-random-secret")
+...
+</programlisting>
+		</example>
+		</section>
+		<section id="vcon.p.event_callback">
+		<title><varname>event_callback</varname> (string)</title>
+		<para>
+		The name of the KEMI function run, instead of
+		<emphasis>event_route[vcon:ready]</emphasis>, when a vCon is
+		written. It gets the event name as parameter.
+		</para>
+		<para>
+		<emphasis>Default value is empty.</emphasis>
+		</para>
+		</section>
+	</section>
+	<section id="vcon.functions">
+		<title>Functions</title>
+		<section id="vcon.f.vcon_start">
+		<title>
+			<function moreinfo="none">vcon_start([flags])</function>
+		</title>
+		<para>
+		Starts a vCon for the call of this initial INVITE. The dialog must
+		exist, so call <function>dlg_manage()</function> first. The caller
+		and callee, their display names, the Call-ID, the From tag and an
+		RFC 7989 Session-ID are taken from the INVITE.
+		</para>
+		<para>
+		<emphasis>flags</emphasis>, separated by commas:
+		</para>
+		<itemizedlist>
+		<listitem><para>
+			<emphasis>no-media</emphasis> - signaling only; the vCon says
+			the call was not recorded.
+		</para></listitem>
+		<listitem><para>
+			<emphasis>inline</emphasis> - carry the recording inline even
+			when media_url_base is set.
+		</para></listitem>
+		<listitem><para>
+			<emphasis>media=mixed</emphasis>,
+			<emphasis>media=single</emphasis> - override
+			rtpengine_output for this call.
+		</para></listitem>
+		<listitem><para>
+			<emphasis>pai</emphasis> - take the caller from
+			P-Asserted-Identity when present.
+		</para></listitem>
+		</itemizedlist>
+		<para>
+		Returns 1 on success, -1 on error, -2 when the call already has a
+		vCon, -3 when max_calls is reached.
+		</para>
+		<para>
+		This function can be used from REQUEST_ROUTE.
+		</para>
+		<example>
+		<title><function>vcon_start</function> usage</title>
+		<programlisting format="linespecific">
+...
+request_route {
+	...
+	if (is_method("INVITE") &amp;&amp; !has_totag()) {
+		record_route();
+		dlg_manage();
+		if (vcon_start())
+			rtpengine_offer("replace-origin $vcon(rtpengine)");
+	}
+	...
+}
+
+onreply_route {
+	if (has_body("application/sdp"))
+		rtpengine_answer();
+}
+...
+</programlisting>
+		</example>
+		</section>
+		<section id="vcon.f.vcon_notify">
+		<title>
+			<function moreinfo="none">vcon_notify()</function>
+		</title>
+		<para>
+		Answers one rtpengine-recording notice: checks the token, reads the
+		X-Recording-Call-Metadata, X-Recording-File-Name,
+		X-Recording-Stream-Start-Time and X-Recording-Tag headers, and
+		records the file against its call. The reply is sent by the
+		function. A notice that can never be used (unknown call, a file name
+		that is not the one the module asked for, a call already written)
+		is answered 200, because rtpengine-recording retries every other
+		code. A call keeps at most 8 files; a ninth makes its media
+		"missing" rather than partly recorded. Requires
+		<varname>notify_token</varname>.
+		</para>
+		<para>
+		This function can be used from EVENT_ROUTE (xhttp:request).
+		</para>
+		<example>
+		<title><function>vcon_notify</function> usage</title>
+		<programlisting format="linespecific">
+...
+event_route[xhttp:request] {
+	if ($hu =~ "^/vcon/notify") {
+		vcon_notify();
+		exit;
+	}
+	xhttp_reply("404", "Not Found", "text/plain", "");
+}
+...
+# rtpengine-recording.conf:
+#   notify-uri = http://127.0.0.1:5060/vcon/notify?token=a-long-random-secret
+...
+</programlisting>
+		</example>
+		</section>
+	</section>
+	<section id="vcon.pvs">
+		<title>Pseudo-Variables</title>
+		<section id="vcon.v.vcon">
+		<title>$vcon(name)</title>
+		<para>
+		In a route of a call with a vCon:
+		</para>
+		<itemizedlist>
+		<listitem><para>
+			<emphasis>uuid</emphasis> - the vCon UUID.
+		</para></listitem>
+		<listitem><para>
+			<emphasis>rtpengine</emphasis> - the rtpengine flags that record
+			the call under the module's name and key:
+			record-call=yes metadata=vcon:&lt;uuid&gt;
+			recording-pattern=&lt;uuid&gt;-%t. Append them to the flags of
+			rtpengine_offer() or rtpengine_manage().
+		</para></listitem>
+		<listitem><para>
+			<emphasis>state</emphasis> - active, waiting_media, ready,
+			writing, or done once the vCon is written.
+		</para></listitem>
+		</itemizedlist>
+		<para>
+		In <emphasis>event_route[vcon:ready]</emphasis>:
+		<emphasis>uuid</emphasis>, <emphasis>path</emphasis> (the written
+		file), <emphasis>call_id</emphasis> and
+		<emphasis>media_status</emphasis> (ok, missing, not_recorded, or
+		none for a call that was not answered).
+		</para>
+		</section>
+	</section>
+	<section id="vcon.events">
+		<title>Event Routes</title>
+		<section id="vcon.e.ready">
+		<title><function moreinfo="none">event_route[vcon:ready]</function></title>
+		<para>
+		Run by the vcon writer process each time a vCon is written, to hand
+		it on: publish it, queue it, or upload it.
+		</para>
+		<example>
+		<title><function>event_route[vcon:ready]</function> usage</title>
+		<programlisting format="linespecific">
+...
+event_route[vcon:ready] {
+	xlog("L_INFO", "vCon $vcon(uuid) for $vcon(call_id): $vcon(path) ($vcon(media_status))\n");
+}
+...
+</programlisting>
+		</example>
+		</section>
+	</section>
+	<section id="vcon.rpc">
+		<title>RPC Commands</title>
+		<section id="vcon.r.list">
+		<title><function moreinfo="none">vcon.list</function></title>
+		<para>
+		Lists the calls being tracked: uuid, call_id, state, from_tag and
+		the number of files reported so far.
+		</para>
+		<example>
+		<title><function>vcon.list</function> usage</title>
+		<programlisting format="linespecific">
+...
+kamcmd vcon.list
+...
+</programlisting>
+		</example>
+		</section>
+		<section id="vcon.r.media">
+		<title><function moreinfo="none">vcon.media</function></title>
+		<para>
+		Reports a finished media file for a call, for recorders other than
+		rtpengine-recording. Parameters: the vCon UUID, the file name in
+		media_dir (&lt;uuid&gt;-mix.wav, or &lt;uuid&gt;-&lt;ssrc&gt;.wav per
+		stream; .mp3 likewise), and optionally the start time in epoch
+		seconds and the SIP tag of the party the stream belongs to.
+		</para>
+		<example>
+		<title><function>vcon.media</function> usage</title>
+		<programlisting format="linespecific">
+...
+kamcmd vcon.media 01a2863b-624a-80f3-9bf0-cc668721d834 \
+	01a2863b-624a-80f3-9bf0-cc668721d834-mix.wav
+...
+</programlisting>
+		</example>
+		</section>
+	</section>
+	<section id="vcon.counters">
+		<title>Counters</title>
+		<para>
+		In group <emphasis>vcon</emphasis>: started, written, media_ok,
+		media_missing, notify_accepted, notify_ignored, notify_rejected,
+		fields_dropped, table_full, and the gauges active and waiting.
+		</para>
+	</section>
+</chapter>

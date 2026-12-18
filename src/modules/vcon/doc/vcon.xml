@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE book PUBLIC "-//OASIS//DTD DocBook XML V4.4//EN"
+"http://www.oasis-open.org/docbook/xml/4.4/docbookx.dtd" [
+
+<!-- Include general documentation entities -->
+<!ENTITY % docentities SYSTEM "../../../../doc/docbook/entities.xml">
+%docentities;
+
+]>
+<book id="vcon" xmlns:xi="http://www.w3.org/2001/XInclude">
+    <title>vCon Module</title>
+    <bookinfo>
+	<authorgroup>
+		<author>
+		<firstname>Norm</firstname>
+		<surname>Brandinger</surname>
+		</author>
+	</authorgroup>
+	<copyright>
+	    <year>2026</year>
+	    <holder>Norm Brandinger</holder>
+	</copyright>
+    </bookinfo>
+
+
+    <xi:include href="vcon_admin.xml"/>
+
+</book>

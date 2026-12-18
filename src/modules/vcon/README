@@ -1,0 +1,435 @@
+vCon Module
+
+Norm Brandinger
+
+   Copyright © 2026 Norm Brandinger
+     __________________________________________________________________
+
+   Table of Contents
+
+   1. Admin Guide
+
+        1. Overview
+        2. Dependencies
+
+              2.1. Kamailio Modules
+              2.2. External Libraries or Applications
+
+        3. Parameters
+
+              3.1. spool_dir (string)
+              3.2. media_dir (string)
+              3.3. media_url_base (string)
+              3.4. inline_max_bytes (int)
+              3.5. media_wait (int)
+              3.6. single_settle (int)
+              3.7. complete_retries (int)
+              3.8. rtpengine_output (string)
+              3.9. max_calls (int)
+              3.10. uuid_domain (string)
+              3.11. server_id (string)
+              3.12. notify_token (string)
+              3.13. event_callback (string)
+
+        4. Functions
+
+              4.1. vcon_start([flags])
+              4.2. vcon_notify()
+
+        5. Pseudo-Variables
+
+              5.1. $vcon(name)
+
+        6. Event Routes
+
+              6.1. event_route[vcon:ready]
+
+        7. RPC Commands
+
+              7.1. vcon.list
+              7.2. vcon.media
+
+        8. Counters
+
+   List of Examples
+
+   1.1. Set spool_dir
+   1.2. Set media_url_base
+   1.3. Set notify_token
+   1.4. vcon_start usage
+   1.5. vcon_notify usage
+   1.6. event_route[vcon:ready] usage
+   1.7. vcon.list usage
+   1.8. vcon.media usage
+
+Chapter 1. Admin Guide
+
+   Table of Contents
+
+   1. Overview
+   2. Dependencies
+
+        2.1. Kamailio Modules
+        2.2. External Libraries or Applications
+
+   3. Parameters
+
+        3.1. spool_dir (string)
+        3.2. media_dir (string)
+        3.3. media_url_base (string)
+        3.4. inline_max_bytes (int)
+        3.5. media_wait (int)
+        3.6. single_settle (int)
+        3.7. complete_retries (int)
+        3.8. rtpengine_output (string)
+        3.9. max_calls (int)
+        3.10. uuid_domain (string)
+        3.11. server_id (string)
+        3.12. notify_token (string)
+        3.13. event_callback (string)
+
+   4. Functions
+
+        4.1. vcon_start([flags])
+        4.2. vcon_notify()
+
+   5. Pseudo-Variables
+
+        5.1. $vcon(name)
+
+   6. Event Routes
+
+        6.1. event_route[vcon:ready]
+
+   7. RPC Commands
+
+        7.1. vcon.list
+        7.2. vcon.media
+
+   8. Counters
+
+1. Overview
+
+   This module writes a vCon, the IETF conversation record of
+   draft-ietf-vcon-vcon-core-05 (syntax version 0.5.0), for each call the
+   script selects with vcon_start(). The vCon names the parties, holds the
+   session and the SIP identifiers of the call, and references the call's
+   recording by HTTPS URL and SHA-512 content hash, or carries it inline.
+   Version 0.4 (core-04) is not written.
+
+   Kamailio does not carry the media, so the module tells rtpengine to
+   record the call: $vcon(rtpengine) is a set of rtpengine flags that
+   turns recording on and names the recording after the vCon UUID. When
+   the call ends, rtpengine-recording reports each finished file to the
+   module through its notify-uri, answered by vcon_notify(). Any other
+   recorder can report a file with the vcon.media RPC command.
+
+   A separate process, vcon writer, does all file work. It opens each
+   reported file without following symbolic links, checks that it is
+   complete (a WAV's RIFF and data sizes must match the file; an MP3 must
+   keep its size for a second), hashes it, and streams the vCon to
+   spool_dir through a temporary file, fsync and rename, so a reader never
+   sees a partial file. It then runs event_route[vcon:ready].
+
+   A vCon is never written with part of a recording presented as the
+   whole. When the media expected for an answered call does not arrive
+   within media_wait, or a reported file is not usable, the vCon keeps a
+   recording dialog without content and a media_status attachment that
+   says why.
+
+   A call that waits for its media is journaled under spool_dir/.pending,
+   so a restart between the end of the call and the recorder's report
+   loses nothing. A vCon that cannot be written (a full or failing spool)
+   is kept, journaled and tried again, 1 to 60 seconds apart, until it is
+   written. A call is never left behind: when its dialog goes away without
+   ending (a stateless reply, a dropped INVITE), the vCon is written then.
+
+   The vCon builder and the call table are shared, file for file, with the
+   OpenSIPS vcon module; the manifests in core/ and shared/ are checked at
+   build time.
+
+2. Dependencies
+
+   2.1. Kamailio Modules
+   2.2. External Libraries or Applications
+
+2.1. Kamailio Modules
+
+   The following modules must be loaded before this module:
+     * dialog.
+     * xhttp, when notify_token is set.
+
+2.2. External Libraries or Applications
+
+   The following libraries or applications must be installed before
+   running Kamailio with this module loaded:
+     * libcrypto (OpenSSL), for SHA-512.
+     * rtpengine with rtpengine-recording, run with recording-method=proc,
+       output-storage=file, WAV or MP3 output, and a notify-uri pointing
+       at this module. The module chooses the file names; do not use
+       notify-purge, which deletes the file before the module reads it.
+
+3. Parameters
+
+   3.1. spool_dir (string)
+   3.2. media_dir (string)
+   3.3. media_url_base (string)
+   3.4. inline_max_bytes (int)
+   3.5. media_wait (int)
+   3.6. single_settle (int)
+   3.7. complete_retries (int)
+   3.8. rtpengine_output (string)
+   3.9. max_calls (int)
+   3.10. uuid_domain (string)
+   3.11. server_id (string)
+   3.12. notify_token (string)
+   3.13. event_callback (string)
+
+3.1. spool_dir (string)
+
+   The directory the finished vCons are written to, as <uuid>.vcon. The
+   module creates it and its .tmp and .pending subdirectories. Required,
+   and shorter than 512 bytes.
+
+   Example 1.1. Set spool_dir
+...
+modparam("vcon", "spool_dir", "/var/spool/kamailio/vcon")
+...
+
+3.2. media_dir (string)
+
+   The directory rtpengine-recording writes its files to (its output-dir).
+   The module only reads it. Needed unless every call is started with
+   no-media.
+
+   Default value is empty.
+
+3.3. media_url_base (string)
+
+   The prefix of the recording URLs written in the vCon; the file name is
+   appended. It must start with https:// (core-05 section 2.4.1) and be
+   shorter than 384 bytes. When empty, recordings are carried inline.
+
+   Default value is empty.
+
+   Example 1.2. Set media_url_base
+...
+modparam("vcon", "media_url_base", "https://media.example.com/rec/")
+...
+
+3.4. inline_max_bytes (int)
+
+   The largest file carried inline; a larger one makes the media missing.
+
+   Default value is 5000000.
+
+3.5. media_wait (int)
+
+   Seconds after an answered call ends to wait for its media. It must
+   exceed rtpengine's delete-delay, since the recording ends only when
+   rtpengine deletes the call.
+
+   Default value is 120.
+
+3.6. single_settle (int)
+
+   With per-stream output rtpengine does not say how many files a call
+   has; the call is complete after this many seconds without a new report.
+
+   Default value is 5.
+
+3.7. complete_retries (int)
+
+   How many times, one second apart, a reported file that is not yet
+   complete is checked again before the media counts as missing.
+
+   Default value is 5.
+
+3.8. rtpengine_output (string)
+
+   mixed (one file per call, rtpengine-recording's output-mixed) or single
+   (one file per stream). A call can override it with a vcon_start() flag.
+
+   Default value is "mixed".
+
+3.9. max_calls (int)
+
+   How many calls are tracked at once, in shared memory.
+
+   Default value is 10000.
+
+3.10. uuid_domain (string)
+
+   The host name hashed into every vCon UUID (core-05 section 4.1.2). Give
+   each instance its own, so two instances never issue the same UUID.
+
+   Default value is the host name.
+
+3.11. server_id (string)
+
+   The name of the recording party (an organization) in every vCon.
+
+   Default value is the uuid_domain.
+
+3.12. notify_token (string)
+
+   The shared secret the recorder must send as the token query argument of
+   its notify-uri. Setting it enables vcon_notify() and requires the xhttp
+   module. A report with a missing or wrong token is answered 403.
+
+   Default value is empty.
+
+   Example 1.3. Set notify_token
+...
+modparam("vcon", "notify_token", "a-long-random-secret")
+...
+
+3.13. event_callback (string)
+
+   The name of the KEMI function run, instead of event_route[vcon:ready],
+   when a vCon is written. It gets the event name as parameter.
+
+   Default value is empty.
+
+4. Functions
+
+   4.1. vcon_start([flags])
+   4.2. vcon_notify()
+
+4.1.  vcon_start([flags])
+
+   Starts a vCon for the call of this initial INVITE. The dialog must
+   exist, so call dlg_manage() first. The caller and callee, their display
+   names, the Call-ID, the From tag and an RFC 7989 Session-ID are taken
+   from the INVITE.
+
+   flags, separated by commas:
+     * no-media - signaling only; the vCon says the call was not recorded.
+     * inline - carry the recording inline even when media_url_base is
+       set.
+     * media=mixed, media=single - override rtpengine_output for this
+       call.
+     * pai - take the caller from P-Asserted-Identity when present.
+
+   Returns 1 on success, -1 on error, -2 when the call already has a vCon,
+   -3 when max_calls is reached.
+
+   This function can be used from REQUEST_ROUTE.
+
+   Example 1.4. vcon_start usage
+...
+request_route {
+        ...
+        if (is_method("INVITE") && !has_totag()) {
+                record_route();
+                dlg_manage();
+                if (vcon_start())
+                        rtpengine_offer("replace-origin $vcon(rtpengine)");
+        }
+        ...
+}
+
+onreply_route {
+        if (has_body("application/sdp"))
+                rtpengine_answer();
+}
+...
+
+4.2.  vcon_notify()
+
+   Answers one rtpengine-recording notice: checks the token, reads the
+   X-Recording-Call-Metadata, X-Recording-File-Name,
+   X-Recording-Stream-Start-Time and X-Recording-Tag headers, and records
+   the file against its call. The reply is sent by the function. A notice
+   that can never be used (unknown call, a file name that is not the one
+   the module asked for, a call already written) is answered 200, because
+   rtpengine-recording retries every other code. A call keeps at most 8
+   files; a ninth makes its media "missing" rather than partly recorded.
+   Requires notify_token.
+
+   This function can be used from EVENT_ROUTE (xhttp:request).
+
+   Example 1.5. vcon_notify usage
+...
+event_route[xhttp:request] {
+        if ($hu =~ "^/vcon/notify") {
+                vcon_notify();
+                exit;
+        }
+        xhttp_reply("404", "Not Found", "text/plain", "");
+}
+...
+# rtpengine-recording.conf:
+#   notify-uri = http://127.0.0.1:5060/vcon/notify?token=a-long-random-secret
+...
+
+5. Pseudo-Variables
+
+   5.1. $vcon(name)
+
+5.1. $vcon(name)
+
+   In a route of a call with a vCon:
+     * uuid - the vCon UUID.
+     * rtpengine - the rtpengine flags that record the call under the
+       module's name and key: record-call=yes metadata=vcon:<uuid>
+       recording-pattern=<uuid>-%t. Append them to the flags of
+       rtpengine_offer() or rtpengine_manage().
+     * state - active, waiting_media, ready, writing, or done once the
+       vCon is written.
+
+   In event_route[vcon:ready]: uuid, path (the written file), call_id and
+   media_status (ok, missing, not_recorded, or none for a call that was
+   not answered).
+
+6. Event Routes
+
+   6.1. event_route[vcon:ready]
+
+6.1. event_route[vcon:ready]
+
+   Run by the vcon writer process each time a vCon is written, to hand it
+   on: publish it, queue it, or upload it.
+
+   Example 1.6. event_route[vcon:ready] usage
+...
+event_route[vcon:ready] {
+        xlog("L_INFO", "vCon $vcon(uuid) for $vcon(call_id): $vcon(path) ($vcon(
+media_status))\n");
+}
+...
+
+7. RPC Commands
+
+   7.1. vcon.list
+   7.2. vcon.media
+
+7.1. vcon.list
+
+   Lists the calls being tracked: uuid, call_id, state, from_tag and the
+   number of files reported so far.
+
+   Example 1.7. vcon.list usage
+...
+kamcmd vcon.list
+...
+
+7.2. vcon.media
+
+   Reports a finished media file for a call, for recorders other than
+   rtpengine-recording. Parameters: the vCon UUID, the file name in
+   media_dir (<uuid>-mix.wav, or <uuid>-<ssrc>.wav per stream; .mp3
+   likewise), and optionally the start time in epoch seconds and the SIP
+   tag of the party the stream belongs to.
+
+   Example 1.8. vcon.media usage
+...
+kamcmd vcon.media 01a2863b-624a-80f3-9bf0-cc668721d834 \
+        01a2863b-624a-80f3-9bf0-cc668721d834-mix.wav
+...
+
+8. Counters
+
+   In group vcon: started, written, media_ok, media_missing,
+   notify_accepted, notify_ignored, notify_rejected, fields_dropped,
+   table_full, and the gauges active and waiting.
